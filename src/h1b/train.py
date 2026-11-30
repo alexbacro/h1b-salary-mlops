@@ -54,7 +54,8 @@ def champion_log_rmse(client: MlflowClient, model_name: str, alias: str) -> tupl
 def _year_adjusted_target(df: pd.DataFrame) -> tuple[pd.Series, float]:
     """Lift every training year's log_wage to the level of the latest training year (train only).
 
-    Returns the adjusted target and `g`, the mean yearly log-wage growth over the training years.
+    Returns the adjusted target and `g`, the mean yearly log-wage growth over the training years
+    (with two train years that is a single year-over-year step, so it is a noisy estimate).
     The model adds `g` back at prediction time, so it predicts at the level of the year after training.
     """
     means = df.groupby("fiscal_year")[TARGET].mean().sort_index()

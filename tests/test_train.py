@@ -113,8 +113,15 @@ def test_train_with_wage_growth_adjustment_registers_a_usd_model(tmp_path):
     result = train(frame, frame, params, tracking_uri=uri, promote="never")  # self-check runs inside train()
 
     model = mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}/{result['version']}")
-    preds = np.asarray(model.predict(to_model_input(frame)))
-    assert (preds > 0).all()  # USD, not log
+    impl = model.unwrap_python_model()
+    _, expected_shift = _year_adjusted_target(frame)
+    assert impl.log_shift == pytest.approx(expected_shift)
+    assert impl.log_shift > 0
+
+    x = to_model_input(frame)
+    preds = np.asarray(model.predict(x))
+    unshifted = np.exp(impl.automl.predict(impl.encoder.transform(x)))
+    np.testing.assert_allclose(preds, unshifted * np.exp(expected_shift), rtol=1e-6)  # g really is applied
 
 
 def test_encoder_handles_values_unseen_in_train():
