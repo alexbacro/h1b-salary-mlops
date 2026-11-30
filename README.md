@@ -38,7 +38,7 @@ DOL .xlsx ──► ingest ──► clean/validate ──► split ──┬─
 |---|---|---|
 | Data ingestion, validation, baselines | pandas, Parquet | ✅ `src/h1b/` |
 | Orchestration | Airflow DAG (Docker) | ✅ `dags/h1b_pipeline.py` |
-| Experiment tracking & registry | MLflow + FLAML AutoML | ⏳ planned |
+| Experiment tracking & registry | MLflow + FLAML AutoML | ✅ `src/h1b/train.py`, `src/h1b/register_baseline.py` (MLflow registry, `@champion`) |
 | Serving | FastAPI + Docker Compose | ✅ FastAPI skeleton in `src/h1b/serve.py`; Docker planned |
 | Monitoring & drift simulation | Evidently | ✅ `make drift`, `make drift-sim`, `make api-check` |
 | CI | GitHub Actions (ruff + pytest) | ✅ `.github/workflows/ci.yml` |
@@ -112,6 +112,28 @@ make logs                # follow the logs; `make down` stops the stack
 - The API loads the champion at startup. Until one is registered, `/health` shows `model_loaded: false`
   and `/predict` returns 503. After moving `@champion`, restart the API (`docker compose restart api`).
 - The registration job mounts only `data/processed` (read-only). The holdout split is never mounted.
+
+### Train the model
+
+Training runs on your machine and registers the model in the stack's MLflow, so start the stack and
+register the baseline first (see above). On macOS it needs `brew install libomp`.
+
+```bash
+MLFLOW_TRACKING_URI=http://localhost:5001 make train                           # default budget: 300 s
+MLFLOW_TRACKING_URI=http://localhost:5001 make train ARGS="--time-budget 120"  # quicker run
+docker compose restart api && docker compose up -d --wait api   # the API reads @champion at startup; wait until it is healthy
+```
+
+- `make train` fits FLAML AutoML (LightGBM, XGBoost, random forest, extra trees) on `log_wage`, logs the
+  run to MLflow and registers a new model version with a semver tag.
+- Promotion rule: `@champion` moves to the new version only if its validation log-RMSE beats the current
+  champion's. `ARGS="--promote always"` or `"--promote never"` overrides it.
+- Runs, metrics and versions are at http://localhost:5001. Without `MLFLOW_TRACKING_URI`, `make train`
+  writes to the local `mlflow.db` and the Docker API will not see the new model.
+- FLAML's search is time-limited, so results vary slightly between runs (our two runs: validation MAE
+  20,305 and 20,412).
+- Do not run `make register-baseline` or `make register-docker` after training: they move `@champion`
+  back to the baseline.
 
 ### Run the pipeline with Airflow
 
