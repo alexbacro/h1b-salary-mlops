@@ -121,7 +121,7 @@ register the baseline first (see above). On macOS it needs `brew install libomp`
 ```bash
 MLFLOW_TRACKING_URI=http://localhost:5001 make train                           # default budget: 300 s
 MLFLOW_TRACKING_URI=http://localhost:5001 make train ARGS="--time-budget 120"  # quicker run
-docker compose restart api                                                     # the API reads @champion at startup
+docker compose restart api && docker compose up -d --wait api   # the API reads @champion at startup; wait until it is healthy
 ```
 
 - `make train` fits FLAML AutoML (LightGBM, XGBoost, random forest, extra trees) on `log_wage`, logs the
