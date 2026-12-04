@@ -41,7 +41,7 @@ DOL .xlsx ──► ingest ──► clean/validate ──► split ──┬─
 | Experiment tracking & registry | MLflow + FLAML AutoML | ✅ `src/h1b/train.py`, `src/h1b/register_baseline.py` (MLflow registry, `@champion`) |
 | Serving | FastAPI + Docker Compose | ✅ FastAPI skeleton in `src/h1b/serve.py`; Docker planned |
 | Monitoring & drift simulation | Evidently | ✅ `make drift`, `make drift-sim`, `make api-check` |
-| CI | GitHub Actions (ruff + pytest) | ✅ `.github/workflows/ci.yml` |
+| CI | GitHub Actions (ruff + pytest, Docker smoke test) | ✅ `.github/workflows/ci.yml` |
 
 ## Quickstart
 
@@ -124,6 +124,8 @@ make logs                # follow the logs; `make down` stops the stack
 - If training in Docker (Airflow's `train` task) is killed with exit code 137, Docker ran out of memory:
   raise it in Docker Desktop ▸ Settings ▸ Resources, or set
   `training.max_train_rows` in `params.yaml` for a smaller run.
+- CI runs the stack end to end on synthetic data (`make docker-smoke`, `scripts/docker_smoke.sh`): `/predict`
+  returns 503 before a champion exists, then serves the registered baseline's known median.
 
 ### Train the model
 
