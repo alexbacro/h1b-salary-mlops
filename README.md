@@ -38,17 +38,18 @@ DOL .xlsx ──► ingest ──► clean/validate ──► split ──┬─
 |---|---|---|
 | Data ingestion, validation, baselines | pandas, Parquet | ✅ `src/h1b/` |
 | Orchestration | Airflow DAG (Docker) | ✅ `dags/h1b_pipeline.py` |
-| Experiment tracking & registry | MLflow + FLAML AutoML | ⏳ planned |
+| Experiment tracking & registry | MLflow + FLAML AutoML | ✅ `src/h1b/train.py`, `src/h1b/register_baseline.py` (MLflow registry, `@champion`) |
 | Serving | FastAPI + Docker Compose | ✅ FastAPI skeleton in `src/h1b/serve.py`; Docker planned |
 | Monitoring & drift simulation | Evidently | ✅ `make drift`, `make drift-sim`, `make api-check` |
 | CI | GitHub Actions (ruff + pytest, Docker smoke test) | ✅ `.github/workflows/ci.yml` |
 
 ## Quickstart
 
-Requires Python 3.11+.
+Requires Python 3.11+. If `python3.11 -m venv` fails with `command not found: python3.11`, install it
+first (macOS: `brew install python@3.11`).
 
 ```bash
-git clone git@github.com:alexbacro/h1b-salary-mlops.git
+git clone https://github.com/alexbacro/h1b-salary-mlops.git   # or SSH: git@github.com:alexbacro/h1b-salary-mlops.git
 cd h1b-salary-mlops
 python3.11 -m venv .venv && source .venv/bin/activate
 brew install libomp   # macOS only: xgboost/lightgbm need it (without it make test fails at collection)
@@ -83,6 +84,12 @@ make register-baseline   # registers the median baseline and sets @champion (nee
 make serve               # http://127.0.0.1:8000; interactive docs at /docs
 ```
 
+> **Run `make register-baseline` / `make register-docker` only once, before training.** Both always move
+> `@champion` to the new baseline version, so running them after `make train` replaces the trained model
+> with the baseline. (The Airflow DAG is safe: it registers the baseline only when no champion exists.)
+> If it happens, point the alias back in the MLflow UI (model `h1b-salary-model`, alias `champion`) and
+> restart the API.
+
 - `GET /health` reports whether a model is loaded and which version is served.
 - `POST /predict` takes `{"records": [...]}` (1 to 10,000 records with the columns in
   `REQUEST_FEATURES`, `src/h1b/features.py`) and returns one predicted annual wage in USD per record.
@@ -112,8 +119,35 @@ make logs                # follow the logs; `make down` stops the stack
 - The API loads the champion at startup. Until one is registered, `/health` shows `model_loaded: false`
   and `/predict` returns 503. After moving `@champion`, restart the API (`docker compose restart api`).
 - The registration job mounts only `data/processed` (read-only). The holdout split is never mounted.
+- If `make up` fails with `port is already allocated`, another program uses 8000 or 5001: set
+  `API_PORT` / `MLFLOW_PORT` in `.env` (e.g. `API_PORT=8010`).
+- If training in Docker (Airflow's `train` task) is killed with exit code 137, Docker ran out of memory:
+  raise it in Docker Desktop ▸ Settings ▸ Resources, or set
+  `training.max_train_rows` in `params.yaml` for a smaller run.
 - CI runs the stack end to end on synthetic data (`make docker-smoke`, `scripts/docker_smoke.sh`): `/predict`
   returns 503 before a champion exists, then serves the registered baseline's known median.
+
+### Train the model
+
+Training runs on your machine and registers the model in the stack's MLflow, so start the stack and
+register the baseline first (see above). On macOS it needs `brew install libomp`.
+
+```bash
+MLFLOW_TRACKING_URI=http://localhost:5001 make train                           # default budget: 300 s
+MLFLOW_TRACKING_URI=http://localhost:5001 make train ARGS="--time-budget 120"  # quicker run
+docker compose restart api && docker compose up -d --wait api   # the API reads @champion at startup; wait until it is healthy
+```
+
+- `make train` fits FLAML AutoML (LightGBM, XGBoost, random forest, extra trees) on `log_wage`, logs the
+  run to MLflow and registers a new model version with a semver tag.
+- Promotion rule: `@champion` moves to the new version only if its validation log-RMSE beats the current
+  champion's. `ARGS="--promote always"` or `"--promote never"` overrides it.
+- Runs, metrics and versions are at http://localhost:5001. Without `MLFLOW_TRACKING_URI`, `make train`
+  writes to the local `mlflow.db` and the Docker API will not see the new model.
+- FLAML's search is time-limited, so results vary slightly between runs (our two runs: validation MAE
+  20,305 and 20,412).
+- Do not run `make register-baseline` or `make register-docker` after training: they move `@champion`
+  back to the baseline.
 
 ### Run the pipeline with Airflow
 
@@ -185,7 +219,9 @@ the holdout. `make api-check` is the one place the FY25 holdout is used, as the 
   code 1 if a scenario does not flag exactly its expected columns and raise exactly its expected
   unseen-share alerts.
 - `make api-check`: needs the Docker stack running with a champion registered (`make up`,
-  `make register-docker`, then `make train` for the trained model). It sends a random FY25 sample (`--n`,
+  `make register-docker`, then train with
+  `MLFLOW_TRACKING_URI=http://localhost:5001 make train`, `docker compose restart api` and
+  `docker compose up -d --wait api`). It sends a random FY25 sample (`--n`,
   default 20,000, seed from `params.yaml`) to `POST /predict` in batches, clean and corrupted, rebuilds the
   model input locally with `prepare_request`, and runs the drift report against train. Clean FY25 is only
   reported; each corruption must flag its expected columns and raise its expected unseen-share alerts.
